@@ -1,0 +1,13 @@
+storage/config.json
+storage/sessions/*.json
+storage/uploads/*
+!storage/uploads/.gitkeep
+storage/run/*
+!storage/run/.gitkeep
+
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log
+*.tmp
