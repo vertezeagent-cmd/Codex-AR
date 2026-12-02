@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SOURCE="${BASH_SOURCE[0]}"
+while [ -L "$SOURCE" ]; do
+    DIR="$(cd -P "$(dirname "$SOURCE")" >/dev/null 2>&1 && pwd)"
+    SOURCE="$(readlink "$SOURCE")"
+    [[ "$SOURCE" != /* ]] && SOURCE="$DIR/$SOURCE"
+done
+SCRIPT_DIR="$(cd -P "$(dirname "$SOURCE")" >/dev/null 2>&1 && pwd)"
+APP_ROOT="$(cd -P "$SCRIPT_DIR/.." >/dev/null 2>&1 && pwd)"
+
+HOST="127.0.0.1"
+PORT="8080"
+WORKDIR="$(pwd)"
+AUTO_OPEN=0
+WORKERS="4"
+
+print_help() {
+    cat <<EOF
+Codex-AR - Modern PHP Web UI for OpenAI Codex CLI
+
+Usage:
+  codex-ar [options]
+
+Options:
+  -p, --port <port>      Port to listen on (default: 8080)
+  -H, --host <host>      Host interface to bind (default: 127.0.0.1)
+  -d, --dir <path>       Initial workspace directory (default: current directory)
+      --lan              Bind to 0.0.0.0 for local network access
+      --open             Automatically open the URL in browser
+  -w, --workers <num>    PHP built-in server workers (default: 4)
+  -h, --help             Show this help message
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -p|--port)
+            PORT="${2:-8080}"
+            shift 2
+            ;;
+        -H|--host)
+            HOST="${2:-127.0.0.1}"
+            shift 2
+            ;;
+        -d|--dir)
+            WORKDIR="${2:-$(pwd)}"
+            shift 2
+            ;;
+        --lan)
+            HOST="0.0.0.0"
+            shift
+            ;;
+        --open)
+            AUTO_OPEN=1
+            shift
+            ;;
+        -w|--workers)
+            WORKERS="${2:-4}"
+            shift 2
+            ;;
+        -h|--help)
+            print_help
+            exit 0
+            ;;
+        *)
+            echo "Unknown option: $1"
+            print_help
+            exit 1
+            ;;
+    esac
+done
+
+if ! command -v php >/dev/null 2>&1; then
+    echo "Error: PHP is not installed."
+    if [ -n "${TERMUX_VERSION:-}" ]; then
+        echo "Install it in Termux with: pkg install php"
+    fi
+    exit 1
+fi
+
+if [ ! -d "$WORKDIR" ]; then
+    echo "Warning: Directory '$WORKDIR' does not exist. Falling back to HOME."
+    WORKDIR="${HOME:-$APP_ROOT}"
+fi
+
+URL="http://127.0.0.1:${PORT}"
+if [ "$HOST" != "0.0.0.0" ] && [ "$HOST" != "127.0.0.1" ]; then
+    URL="http://${HOST}:${PORT}"
+fi
+
+echo ""
+echo "=================================================="
+echo "  Codex-AR Server Running"
+echo "=================================================="
+echo "  Local URL  : ${URL}"
+if [ "$HOST" = "0.0.0.0" ]; then
+    LAN_IP="$(ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") print $(i+1); exit}' || true)"
+    if [ -n "$LAN_IP" ]; then
+        echo "  Network URL: http://${LAN_IP}:${PORT}"
+    fi
+fi
+echo "  Workspace  : ${WORKDIR}"
+echo "  Workers    : ${WORKERS}"
+echo "  Press Ctrl+C to stop"
+echo "=================================================="
+echo ""
+
+if [ "$AUTO_OPEN" -eq 1 ]; then
+    (
+        sleep 1
+        if command -v termux-open-url >/dev/null 2>&1; then
+            termux-open-url "$URL" >/dev/null 2>&1 || true
+        elif command -v xdg-open >/dev/null 2>&1; then
+            xdg-open "$URL" >/dev/null 2>&1 || true
+        elif command -v open >/dev/null 2>&1; then
+            open "$URL" >/dev/null 2>&1 || true
+        fi
+    ) &
+fi
+
+export CODEX_AR_WORKDIR="$WORKDIR"
+export PHP_CLI_SERVER_WORKERS="$WORKERS"
+
+exec php \
+    -d upload_max_filesize=50M \
+    -d post_max_size=64M \
+    -d max_execution_time=0 \
+    -d memory_limit=256M \
+    -S "${HOST}:${PORT}" \
+    -t "${APP_ROOT}/public" \
+    "${APP_ROOT}/public/router.php"
